@@ -3,612 +3,296 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>MivtzahTrack Pro - Admin & Participant Portal</title>
+    <title>MivtzahTrack Pro - Management System</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/js/all.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@800&display=swap');
+        body { font-family: 'Plus Jakarta Sans', sans-serif; background-color: #f1f5f9; }
+        .kiosk-mode { background-color: #4f46e5; color: white; }
+        .modal-overlay { background: rgba(15, 23, 42, 0.8); backdrop-filter: blur(4px); }
+        input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+    </style>
+</head>
+<body>
+
+    <div id="app">
+        </div>
+
+    <div id="notifications" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-[999] w-full max-w-sm"></div>
+
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-        import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signInWithCustomToken, signOut } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
         import { getFirestore, collection, doc, setDoc, getDoc, deleteDoc, onSnapshot, serverTimestamp, updateDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
- const firebaseConfig = {
-  apiKey: "AIzaSyCFalvftv6FS0VKQxJdClrAxxJu4xfKVr0",
-  authDomain: "libmeofficial.firebaseapp.com",
-  projectId: "libmeofficial",
-  storageBucket: "libmeofficial.firebasestorage.app",
-  messagingSenderId: "837548906517",
-  appId: "1:837548906517:web:66fe00266978bab421961c"
-};
+        // --- 1. PASTE YOUR CONFIG HERE ---
+      const firebaseConfig = { apiKey: "AIzaSyCFalvftv6FS0VKQxJdClrAxxJu4xfKVr0", authDomain: "libmeofficial.firebaseapp.com", projectId: "libmeofficial", storageBucket: "libmeofficial.firebasestorage.app", messagingSenderId: "837548906517", appId: "1:837548906517:web:66fe00266978bab421961c" };
 
-        // --- GLOBAL STATE ---
-        let state = {
-            user: null,
-            view: 'login',
-            searchQuery: "",
-            modal: null, 
-            settings: {
-                programName: "Mivtzah Menachem",
-                primaryColor: "#4f46e5",
-                exitPin: "1234", // Default PIN
-                mivtzahs: [
-                    { id: 'm1', label: 'Tefillin', points: 5 },
-                    { id: 'm2', label: 'Learning', points: 10 },
-                    { id: 'm3', label: 'Tzedakah', points: 2 }
-                ]
-            },
-            participants: []
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        let currentUser = null;
+        let currentView = 'login'; // login, admin, kiosk
+        let participants = [];
+        let activeModal = null; // { type: 'edit'|'record'|'pin', data: {} }
+
+        // --- 2. THE APP LOGIC ---
+
+        function render() {
+            const container = document.getElementById('app');
+            
+            if (!currentUser) {
+                container.innerHTML = renderLogin();
+                return;
+            }
+
+            if (currentView === 'kiosk') {
+                container.innerHTML = renderKiosk();
+            } else {
+                container.innerHTML = renderAdmin();
+            }
+
+            if (activeModal) {
+                container.innerHTML += renderModal();
+            }
+        }
+
+        // --- UI COMPONENTS ---
+
+        function renderLogin() {
+            return `
+                <div class="min-h-screen flex items-center justify-center p-6">
+                    <form id="loginForm" class="bg-white p-10 rounded-[2.5rem] shadow-2xl w-full max-w-md border border-slate-200">
+                        <h2 class="text-3xl font-black text-center mb-8 text-slate-900">Admin Access</h2>
+                        <input type="email" id="email" placeholder="Email" required class="w-full p-4 mb-4 bg-slate-50 rounded-2xl outline-none border-2 border-transparent focus:border-indigo-600 transition-all">
+                        <input type="password" id="pass" placeholder="Password" required class="w-full p-4 mb-6 bg-slate-50 rounded-2xl outline-none border-2 border-transparent focus:border-indigo-600 transition-all">
+                        <button type="submit" class="w-full bg-slate-900 text-white font-bold py-4 rounded-2xl hover:bg-black transition-all">SIGN IN</button>
+                    </form>
+                </div>
+            `;
+        }
+
+        function renderAdmin() {
+            return `
+                <div class="min-h-screen">
+                    <nav class="bg-white border-b p-6 flex justify-between items-center sticky top-0 z-10">
+                        <h1 class="text-xl font-black text-slate-900">MivtzahTrack Admin</h1>
+                        <div class="flex gap-3">
+                            <button onclick="setView('kiosk')" class="bg-emerald-500 text-white px-6 py-2 rounded-xl font-bold text-sm">Open Kiosk</button>
+                            <button onclick="logout()" class="text-rose-500 p-2"><i class="fas fa-power-off"></i></button>
+                        </div>
+                    </nav>
+
+                    <div class="max-w-6xl mx-auto p-8 grid grid-cols-1 lg:grid-cols-3 gap-8">
+                        <div class="bg-white p-8 rounded-[2rem] shadow-sm border border-slate-100 h-fit">
+                            <h2 class="font-black text-lg mb-6">Enroll Participant</h2>
+                            <form id="enrollForm" class="space-y-4">
+                                <input type="text" id="newName" placeholder="Full Name" required class="w-full p-4 bg-slate-50 rounded-xl outline-none border-2 border-transparent focus:border-indigo-600">
+                                <input type="text" id="newId" placeholder="Access ID (e.g. 101)" required class="w-full p-4 bg-slate-50 rounded-xl outline-none border-2 border-transparent focus:border-indigo-600">
+                                <button type="submit" class="w-full bg-indigo-600 text-white font-bold py-4 rounded-xl">Register</button>
+                            </form>
+                        </div>
+
+                        <div class="lg:col-span-2 bg-white rounded-[2rem] shadow-sm border border-slate-100 overflow-hidden">
+                            <div class="p-6 border-b bg-slate-50/50">
+                                <input type="text" placeholder="Search members..." class="bg-transparent w-full font-bold outline-none">
+                            </div>
+                            <div class="divide-y divide-slate-50">
+                                ${participants.map(p => `
+                                    <div class="p-6 flex justify-between items-center hover:bg-slate-50 transition-all">
+                                        <div>
+                                            <div class="font-black text-slate-800">${p.name}</div>
+                                            <div class="text-xs text-slate-400 font-bold uppercase">ID: ${p.id}</div>
+                                        </div>
+                                        <div class="flex items-center gap-4">
+                                            <div class="text-2xl font-black text-indigo-600 mr-2">${p.totalPoints || 0}</div>
+                                            <button onclick="openModal('record', '${p.id}')" class="w-10 h-10 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center"><i class="fas fa-plus"></i></button>
+                                            <button onclick="printStub('${p.id}')" class="w-10 h-10 rounded-lg bg-slate-100 text-slate-500 flex items-center justify-center"><i class="fas fa-print"></i></button>
+                                            <button onclick="openModal('edit', '${p.id}')" class="w-10 h-10 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center"><i class="fas fa-edit"></i></button>
+                                            <button onclick="deleteMember('${p.id}')" class="w-10 h-10 rounded-lg bg-rose-50 text-rose-500 flex items-center justify-center"><i class="fas fa-trash"></i></button>
+                                        </div>
+                                    </div>
+                                `).join('')}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderKiosk() {
+            return `
+                <div class="min-h-screen bg-indigo-600 p-10 flex flex-col items-center text-white">
+                    <div class="w-full max-w-5xl flex justify-between items-center mb-10">
+                        <h1 class="text-4xl font-black italic uppercase">Kiosk Mode</h1>
+                        <button onclick="setView('admin')" class="bg-white text-indigo-600 px-8 py-3 rounded-2xl font-black shadow-xl">Exit</button>
+                    </div>
+                    <div class="bg-white text-slate-900 rounded-[4rem] p-16 w-full max-w-3xl shadow-2xl text-center">
+                        <h2 class="text-4xl font-black mb-10">Enter Your ID</h2>
+                        <input type="text" id="kioskId" placeholder="000" class="w-full text-center text-7xl font-black p-10 bg-slate-100 rounded-[3rem] outline-none border-4 border-transparent focus:border-indigo-600 mb-10 uppercase">
+                        <button onclick="submitKiosk()" class="w-full bg-indigo-600 text-white py-8 rounded-[3rem] text-3xl font-black shadow-2xl hover:scale-105 transition-all">CONFIRM</button>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderModal() {
+            let body = '';
+            const p = participants.find(x => x.id === activeModal.id);
+
+            if (activeModal.type === 'pin') {
+                body = `
+                    <h2 class="text-2xl font-black mb-6 text-center text-slate-900">Security PIN</h2>
+                    <form id="pinForm">
+                        <input type="password" id="exitPin" class="w-full text-center text-5xl font-black p-4 bg-slate-100 rounded-2xl mb-6 outline-none border-2 border-transparent focus:border-indigo-600" autofocus>
+                        <button class="w-full bg-slate-900 text-white py-4 rounded-2xl font-bold">Unlock</button>
+                    </form>`;
+            } else if (activeModal.type === 'edit') {
+                body = `
+                    <h2 class="text-2xl font-black mb-6 text-slate-900">Edit Member</h2>
+                    <form id="editForm" class="space-y-4">
+                        <input type="text" id="editName" value="${p.name}" class="w-full p-4 bg-slate-50 rounded-xl outline-none">
+                        <input type="number" id="editPoints" value="${p.totalPoints || 0}" class="w-full p-4 bg-slate-50 rounded-xl outline-none">
+                        <button class="w-full bg-slate-900 text-white py-4 rounded-xl font-bold">Save Changes</button>
+                    </form>`;
+            } else if (activeModal.type === 'record') {
+                body = `
+                    <h2 class="text-2xl font-black mb-2 text-slate-900">Quick Log</h2>
+                    <p class="text-sm text-slate-400 font-bold mb-6">${p.name}</p>
+                    <div class="space-y-3">
+                        <button onclick="addPoints('${p.id}', 5)" class="w-full p-4 bg-emerald-50 text-emerald-700 rounded-xl font-bold border border-emerald-100">+5 Points</button>
+                        <button onclick="addPoints('${p.id}', 10)" class="w-full p-4 bg-indigo-50 text-indigo-700 rounded-xl font-bold border border-indigo-100">+10 Points</button>
+                    </div>`;
+            }
+
+            return `
+                <div class="fixed inset-0 modal-overlay z-50 flex items-center justify-center p-6">
+                    <div class="bg-white p-10 rounded-[2.5rem] w-full max-w-sm relative">
+                        <button onclick="closeModal()" class="absolute top-6 right-6 text-slate-300 hover:text-slate-600"><i class="fas fa-times text-xl"></i></button>
+                        ${body}
+                    </div>
+                </div>`;
+        }
+
+        // --- HELPER FUNCTIONS ---
+
+        window.setView = (view) => {
+            if (currentView === 'kiosk' && view === 'admin') {
+                activeModal = { type: 'pin' };
+            } else {
+                currentView = view;
+            }
+            render();
         };
 
-        // --- UTILS ---
-        const showNotification = (msg, type = 'success') => {
-            const container = document.getElementById('notification-container');
-            if (!container) return;
-            const toast = document.createElement('div');
-            toast.className = `px-6 py-4 rounded-2xl shadow-2xl text-white font-bold mb-3 flex items-center gap-3 animate-slide-up ${type === 'success' ? 'bg-emerald-500' : 'bg-rose-500'}`;
-            toast.innerHTML = `<i class="fas ${type === 'success' ? 'fa-check-circle' : 'fa-exclamation-triangle'}"></i> ${msg}`;
-            container.appendChild(toast);
-            setTimeout(() => { if(toast.parentNode) toast.remove() }, 3000);
+        window.openModal = (type, id) => {
+            activeModal = { type, id };
+            render();
         };
 
-        const setLoading = (isLoading) => {
-            document.getElementById('loading-overlay').classList.toggle('hidden', !isLoading);
+        window.closeModal = () => {
+            activeModal = null;
+            render();
         };
+
+        window.logout = () => signOut(auth);
+
+        window.deleteMember = async (id) => {
+            if (confirm("Delete this member permanently?")) {
+                await deleteDoc(doc(db, 'participants', id));
+                notify("Member deleted");
+            }
+        };
+
+        window.addPoints = async (id, pts) => {
+            const p = participants.find(x => x.id === id);
+            await updateDoc(doc(db, 'participants', id), {
+                totalPoints: (p.totalPoints || 0) + pts
+            });
+            notify(`Added ${pts} points to ${p.name}`);
+            closeModal();
+        };
+
+        window.printStub = (id) => {
+            const p = participants.find(x => x.id === id);
+            const w = window.open('', '_blank');
+            w.document.write(`
+                <html><body style="text-align:center;padding:50px;font-family:sans-serif;border:2px dashed #ccc">
+                <h1>MivtzahTrack Stub</h1>
+                <p>Participant: <strong>${p.name}</strong></p>
+                <div style="font-size:60px;font-weight:bold;margin:20px 0">${p.totalPoints} PTS</div>
+                <p>${new Date().toLocaleString()}</p>
+                </body></html>
+            `);
+            w.print();
+        };
+
+        function notify(msg, err = false) {
+            const container = document.getElementById('notifications');
+            const el = document.createElement('div');
+            el.className = `p-4 mb-3 rounded-2xl text-white font-bold shadow-2xl transition-all ${err ? 'bg-rose-500' : 'bg-emerald-500'}`;
+            el.innerText = msg;
+            container.appendChild(el);
+            setTimeout(() => el.remove(), 3000);
+        }
+
+        // --- EVENT HANDLERS ---
+
+        document.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const id = e.target.id;
+
+            if (id === 'loginForm') {
+                try {
+                    await signInWithEmailAndPassword(auth, document.getElementById('email').value, document.getElementById('pass').value);
+                } catch { notify("Login Failed", true); }
+            }
+
+            if (id === 'enrollForm') {
+                const uid = document.getElementById('newId').value.toLowerCase();
+                await setDoc(doc(db, 'participants', uid), {
+                    name: document.getElementById('newName').value,
+                    totalPoints: 0
+                });
+                notify("Participant Enrolled");
+                e.target.reset();
+            }
+
+            if (id === 'editForm') {
+                await updateDoc(doc(db, 'participants', activeModal.id), {
+                    name: document.getElementById('editName').value,
+                    totalPoints: parseInt(document.getElementById('editPoints').value)
+                });
+                notify("Member Updated");
+                closeModal();
+            }
+
+            if (id === 'pinForm') {
+                if (document.getElementById('exitPin').value === "1234") { // DEFAULT PIN
+                    currentView = 'admin';
+                    closeModal();
+                } else {
+                    notify("Wrong PIN", true);
+                }
+            }
+        });
 
         // --- FIREBASE SYNC ---
-        const syncSettings = () => {
-            const settingsRef = doc(db, 'artifacts', appId, 'public', 'data', 'config', 'general');
-            return onSnapshot(settingsRef, (snap) => {
-                if (snap.exists()) {
-                    const data = snap.data();
-                    state.settings = { ...state.settings, ...data };
-                    document.documentElement.style.setProperty('--primary-color', state.settings.primaryColor);
-                } else {
-                    setDoc(settingsRef, state.settings);
-                }
-                render();
-            });
-        };
 
-        const syncParticipants = () => {
-            const pRef = collection(db, 'artifacts', appId, 'public', 'data', 'participants');
-            return onSnapshot(pRef, (snap) => {
-                state.participants = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-                state.participants.sort((a, b) => (b.totalPoints || 0) - (a.totalPoints || 0));
-                render();
-            });
-        };
-
-        // --- CORE LOGIC ---
-        const Logic = {
-            saveTasks: async (newList) => {
-                setLoading(true);
-                try {
-                    const settingsRef = doc(db, 'artifacts', appId, 'public', 'data', 'config', 'general');
-                    await setDoc(settingsRef, { mivtzahs: newList }, { merge: true });
-                    showNotification("Tasks Updated");
-                    state.modal = null;
-                } catch (e) {
-                    showNotification("Sync Error", "error");
-                }
-                setLoading(false);
-            },
-            printStub: (participant) => {
-                const printWindow = window.open('', '_blank');
-                const html = `
-                    <html>
-                    <head>
-                        <title>Point Stub - ${participant.name}</title>
-                        <style>
-                            body { font-family: sans-serif; text-align: center; padding: 40px; border: 2px dashed #ccc; width: 300px; margin: auto; }
-                            h1 { margin: 0; font-size: 20px; text-transform: uppercase; }
-                            .pts { font-size: 48px; font-weight: bold; margin: 20px 0; }
-                            .date { color: #666; font-size: 12px; }
-                        </style>
-                    </head>
-                    <body onload="window.print()">
-                        <h1>${state.settings.programName}</h1>
-                        <p>Participant: <strong>${participant.name}</strong></p>
-                        <p>ID: ${participant.uid}</p>
-                        <div class="pts">${participant.totalPoints} PTS</div>
-                        <p class="date">Generated: ${new Date().toLocaleString()}</p>
-                        <p>Keep this for your records.</p>
-                    </body>
-                    </html>
-                `;
-                printWindow.document.write(html);
-                printWindow.document.close();
-            }
-        };
-
-        // --- EVENT DELEGATION ---
-        document.addEventListener('click', async (e) => {
-            const btn = e.target.closest('[data-action]');
-            if (!btn) return;
-            const action = btn.getAttribute('data-action');
-            const id = btn.getAttribute('data-id');
-
-            if (action === 'set-view') { 
-                if (id === 'kiosk') {
-                    state.view = id; 
+        onAuthStateChanged(auth, (user) => {
+            currentUser = user;
+            if (user) {
+                onSnapshot(collection(db, 'participants'), (snap) => {
+                    participants = snap.docs.map(d => ({ id: d.id, ...d.data() }));
                     render();
-                } else if (state.view === 'kiosk') {
-                    state.modal = { type: 'exit-pin' };
-                    render();
-                } else {
-                    state.view = id; 
-                    render();
-                }
-            }
-            if (action === 'logout') signOut(auth);
-            if (action === 'close-modal') { state.modal = null; render(); }
-            
-            // Task Management
-            if (action === 'add-task') {
-                state.modal = { type: 'task', action: 'add', data: { label: '', points: 10 } };
-                render();
-            }
-            if (action === 'edit-task') {
-                const task = state.settings.mivtzahs.find(m => m.id === id);
-                state.modal = { type: 'task', action: 'edit', id, data: task };
-                render();
-            }
-            if (action === 'delete-task') {
-                const newList = state.settings.mivtzahs.filter(m => m.id !== id);
-                await Logic.saveTasks(newList);
-            }
-
-            // Member Management
-            if (action === 'edit-member') {
-                const p = state.participants.find(p => p.id === id);
-                state.modal = { type: 'member', action: 'edit', id, data: p };
-                render();
-            }
-            if (action === 'delete-member') {
-                const p = state.participants.find(p => p.id === id);
-                if(!confirm(`Permanently delete ${p.name}?`)) return;
-                await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'participants', id));
-                showNotification("Deleted Member");
-            }
-            if (action === 'print-stub') {
-                const p = state.participants.find(p => p.id === id);
-                Logic.printStub(p);
-            }
-            if (action === 'record-points') {
-                const p = state.participants.find(p => p.id === id);
-                state.modal = { type: 'record', id, data: p };
+                });
+            } else {
                 render();
             }
         });
 
-        // Form Handlers
-        window.handleTaskSubmit = async (e) => {
-            e.preventDefault();
-            const label = e.target.label.value;
-            const points = parseInt(e.target.points.value);
-            let newList = [...state.settings.mivtzahs];
-            if (state.modal.action === 'add') {
-                newList.push({ id: 'm' + Date.now(), label, points });
-            } else {
-                const idx = newList.findIndex(m => m.id === state.modal.id);
-                newList[idx] = { ...newList[idx], label, points };
-            }
-            await Logic.saveTasks(newList);
-        };
-
-        window.handleMemberEditSubmit = async (e) => {
-            e.preventDefault();
-            setLoading(true);
-            const name = e.target.memberName.value;
-            const totalPoints = parseInt(e.target.points.value);
-            await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'participants', state.modal.id), {
-                name, totalPoints
-            });
-            showNotification("Member Updated");
-            state.modal = null;
-            render();
-            setLoading(false);
-        };
-
-        window.handleAdminPointsSubmit = async (e) => {
-            e.preventDefault();
-            setLoading(true);
-            const p = state.participants.find(p => p.id === state.modal.id);
-            let earned = 0;
-            state.settings.mivtzahs.forEach(m => { if (e.target[m.id]?.checked) earned += m.points; });
-            if (earned === 0) { setLoading(false); return showNotification("Select tasks", "error"); }
-            
-            await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'participants', p.uid), { 
-                totalPoints: (p.totalPoints || 0) + earned,
-                lastUpdate: serverTimestamp()
-            });
-            showNotification(`Added ${earned} points to ${p.name}`);
-            state.modal = null;
-            render();
-            setLoading(false);
-        };
-
-        window.handleExitPinSubmit = (e) => {
-            e.preventDefault();
-            const entered = e.target.pin.value;
-            if (entered === (state.settings.exitPin || "1234")) {
-                state.modal = null;
-                state.view = 'admin';
-                render();
-            } else {
-                showNotification("Incorrect PIN", "error");
-                e.target.reset();
-            }
-        };
-
-        window.handleLogin = async (e) => {
-            e.preventDefault();
-            setLoading(true);
-            try { await signInWithEmailAndPassword(auth, e.target.email.value, e.target.password.value); } 
-            catch (err) { showNotification("Login Failed", "error"); }
-            setLoading(false);
-        };
-
-        window.handleAddMember = async (e) => {
-            e.preventDefault();
-            setLoading(true);
-            const id = e.target.memberId.value.toLowerCase().trim();
-            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'participants', id), { 
-                name: e.target.memberName.value, uid: id, totalPoints: 0, createdAt: serverTimestamp() 
-            }, { merge: true });
-            showNotification("Added Participant");
-            e.target.reset();
-            setLoading(false);
-        };
-
-        window.handleBranding = async (e) => {
-            e.preventDefault();
-            setLoading(true);
-            const settingsRef = doc(db, 'artifacts', appId, 'public', 'data', 'config', 'general');
-            await setDoc(settingsRef, {
-                programName: e.target.programName.value,
-                primaryColor: e.target.primaryColor.value,
-                exitPin: e.target.exitPin.value
-            }, { merge: true });
-            showNotification("Settings Saved");
-            state.view = 'admin';
-            render();
-            setLoading(false);
-        };
-
-        window.handleSubmitPoints = async (e) => {
-            e.preventDefault();
-            const uid = e.target.duchId.value.toLowerCase().trim();
-            const participant = state.participants.find(p => p.uid === uid);
-            if (!participant) return showNotification("ID not found", "error");
-            let earned = 0;
-            state.settings.mivtzahs.forEach(m => { if (e.target[m.id]?.checked) earned += m.points; });
-            if (earned === 0) return showNotification("Select tasks", "error");
-            setLoading(true);
-            await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'participants', uid), { 
-                totalPoints: (participant.totalPoints || 0) + earned,
-                lastUpdate: serverTimestamp()
-            });
-            showNotification("Submitted +" + earned);
-            e.target.reset();
-            setLoading(false);
-        };
-
-        // --- COMPONENTS ---
-        const inputField = (name, label, type = "text", value = "", required = true, extraClasses = "") => `
-            <div class="relative group mt-6 ${extraClasses}">
-                <input type="${type}" name="${name}" value="${value}" ${required ? 'required' : ''} 
-                    class="floating-input w-full p-4 bg-slate-50 border-b-2 border-slate-200 outline-none font-bold text-slate-800 transition-all focus:bg-white focus:border-[var(--primary-color)] placeholder-transparent" 
-                    placeholder="${label}">
-                <label class="floating-label absolute left-4 top-4 text-slate-400 font-bold pointer-events-none transition-all uppercase text-[10px] tracking-widest">
-                    ${label}
-                </label>
-                <div class="focus-bar absolute bottom-0 left-1/2 w-0 h-[2px] bg-[var(--primary-color)] transition-all duration-300 -translate-x-1/2 group-focus-within:w-full"></div>
-            </div>
-        `;
-
-        // --- RENDERERS ---
-        const render = () => {
-            const root = document.getElementById('app-root');
-            let content = '';
-            if (state.view === 'login') content = renderLogin();
-            else if (state.view === 'admin') content = renderAdmin();
-            else if (state.view === 'settings') content = renderSettings();
-            else if (state.view === 'kiosk') content = renderKiosk();
-            root.innerHTML = `${content}${state.modal ? renderModal() : ''}`;
-        };
-
-        const renderModal = () => {
-            let modalBody = '';
-            
-            if (state.modal.type === 'task') {
-                modalBody = `
-                    <h2 class="text-3xl font-black mb-4 text-slate-800">${state.modal.action === 'add' ? 'New Task' : 'Edit Task'}</h2>
-                    <form onsubmit="handleTaskSubmit(event)" class="space-y-4">
-                        ${inputField('label', 'Task Name', 'text', state.modal.data.label)}
-                        ${inputField('points', 'Points Value', 'number', state.modal.data.points)}
-                        <button type="submit" class="w-full bg-slate-900 text-white font-black py-5 rounded-2xl shadow-xl hover:bg-black transform active:scale-95 transition-all mt-6">SAVE CHANGES</button>
-                    </form>
-                `;
-            } else if (state.modal.type === 'member') {
-                modalBody = `
-                    <h2 class="text-3xl font-black mb-4 text-slate-800">Edit Member</h2>
-                    <form onsubmit="handleMemberEditSubmit(event)" class="space-y-4">
-                        ${inputField('memberName', 'Full Name', 'text', state.modal.data.name)}
-                        ${inputField('points', 'Total Points', 'number', state.modal.data.totalPoints)}
-                        <button type="submit" class="w-full bg-slate-900 text-white font-black py-5 rounded-2xl shadow-xl hover:bg-black transform active:scale-95 transition-all mt-6">UPDATE RECORD</button>
-                    </form>
-                `;
-            } else if (state.modal.type === 'record') {
-                modalBody = `
-                    <h2 class="text-3xl font-black mb-2 text-slate-800">Add Points</h2>
-                    <p class="text-slate-400 font-bold text-xs mb-6 uppercase">Manually Log for ${state.modal.data.name}</p>
-                    <form onsubmit="handleAdminPointsSubmit(event)" class="space-y-4">
-                        <div class="grid grid-cols-1 gap-2 max-h-[300px] overflow-y-auto pr-2">
-                            ${state.settings.mivtzahs.map(m => `
-                                <label class="flex items-center justify-between p-4 bg-slate-50 rounded-xl cursor-pointer hover:bg-slate-100 transition-all">
-                                    <span class="font-bold text-slate-700">${m.label} (+${m.points})</span>
-                                    <input type="checkbox" name="${m.id}" class="w-6 h-6 accent-[var(--primary-color)]">
-                                </label>
-                            `).join('')}
-                        </div>
-                        <button type="submit" class="w-full bg-[var(--primary-color)] text-white font-black py-5 rounded-2xl shadow-xl hover:brightness-110 transform active:scale-95 transition-all mt-4">ADD POINTS</button>
-                    </form>
-                `;
-            } else if (state.modal.type === 'exit-pin') {
-                modalBody = `
-                    <h2 class="text-3xl font-black mb-2 text-slate-800">Exit Protection</h2>
-                    <p class="text-slate-400 font-bold text-xs mb-8 uppercase tracking-widest text-center">Enter Kiosk Exit PIN</p>
-                    <form onsubmit="handleExitPinSubmit(event)" class="space-y-6">
-                        <input type="password" name="pin" required maxlength="8" autofocus
-                            class="w-full text-center text-5xl font-black tracking-[1rem] p-6 bg-slate-100 rounded-2xl border-2 border-transparent focus:border-[var(--primary-color)] outline-none transition-all">
-                        <button type="submit" class="w-full bg-slate-900 text-white font-black py-5 rounded-2xl shadow-xl hover:bg-black transform active:scale-95 transition-all">UNLOCK DASHBOARD</button>
-                    </form>
-                `;
-            }
-
-            return `
-                <div class="fixed inset-0 bg-slate-900/80 backdrop-blur-md z-[100] flex items-center justify-center p-6 animate-fade-in">
-                    <div class="bg-white w-full max-w-md rounded-[2.5rem] shadow-2xl p-10 animate-slide-up relative overflow-hidden">
-                        <div class="absolute top-0 left-0 w-full h-2 bg-[var(--primary-color)]"></div>
-                        <button data-action="close-modal" class="absolute top-8 right-8 text-slate-300 hover:text-slate-600 transition-all"><i class="fas fa-times text-xl"></i></button>
-                        ${modalBody}
-                    </div>
-                </div>
-            `;
-        };
-
-        const renderLogin = () => `
-            <div class="min-h-screen flex items-center justify-center bg-slate-100 p-6 animate-fade-in">
-                <div class="max-w-md w-full bg-white rounded-[3rem] shadow-2xl p-12 text-center border border-white/50 relative">
-                    <div class="w-20 h-20 bg-[var(--primary-color)] text-white rounded-[2rem] flex items-center justify-center mx-auto mb-8 shadow-xl -rotate-6 animate-float"><i class="fas fa-lock text-3xl"></i></div>
-                    <h2 class="text-4xl font-black mb-2 text-slate-900 tracking-tighter">Welcome Back</h2>
-                    <p class="text-slate-400 font-bold mb-8 text-sm">Secure Portal Access</p>
-                    <form onsubmit="handleLogin(event)" class="space-y-2">
-                        ${inputField('email', 'Admin Email', 'email')}
-                        ${inputField('password', 'Password', 'password')}
-                        <button type="submit" class="w-full bg-slate-900 text-white font-black py-5 rounded-2xl shadow-xl hover:shadow-2xl transform active:scale-95 transition-all mt-6">AUTHENTICATE</button>
-                    </form>
-                </div>
-            </div>
-        `;
-
-        const renderAdmin = () => {
-            const filtered = state.participants.filter(p => p.name.toLowerCase().includes(state.searchQuery));
-            return `
-                <div class="min-h-screen bg-slate-50 animate-fade-in">
-                    <nav class="bg-white/80 backdrop-blur-md border-b px-8 py-5 flex justify-between items-center sticky top-0 z-30">
-                        <div class="flex items-center gap-4">
-                            <div class="w-10 h-10 bg-[var(--primary-color)] rounded-xl flex items-center justify-center text-white shadow-lg"><i class="fas fa-bolt"></i></div>
-                            <h1 class="font-black text-xl text-slate-900">${state.settings.programName}</h1>
-                        </div>
-                        <div class="flex gap-3">
-                            <button data-action="set-view" data-id="kiosk" class="bg-emerald-500 hover:bg-emerald-600 text-white px-6 py-3 rounded-xl font-black text-sm uppercase tracking-wider transition-all active:scale-95">Kiosk Mode</button>
-                            <button data-action="set-view" data-id="settings" class="w-12 h-12 bg-slate-100 rounded-xl text-slate-400 hover:text-indigo-600 transition-all active:scale-95"><i class="fas fa-cog"></i></button>
-                            <button data-action="logout" class="w-12 h-12 text-rose-500 rounded-xl hover:bg-rose-50 transition-all active:scale-95"><i class="fas fa-power-off"></i></button>
-                        </div>
-                    </nav>
-                    <main class="max-w-6xl mx-auto p-8 grid grid-cols-1 lg:grid-cols-3 gap-8">
-                        <div class="bg-white p-8 rounded-[2.5rem] shadow-sm border border-slate-100 h-fit sticky top-28">
-                            <h3 class="font-black text-xl mb-2 text-slate-800">Enroll New</h3>
-                            <p class="text-slate-400 font-bold text-xs mb-6 uppercase tracking-widest">Participant Registration</p>
-                            <form onsubmit="handleAddMember(event)" class="space-y-2">
-                                ${inputField('memberName', 'Full Name')}
-                                ${inputField('memberId', 'Unique Access ID')}
-                                <button type="submit" class="w-full bg-[var(--primary-color)] text-white font-black py-4 rounded-2xl hover:brightness-110 shadow-lg active:scale-95 transition-all mt-6">REGISTER USER</button>
-                            </form>
-                        </div>
-                        <div class="lg:col-span-2 bg-white rounded-[2.5rem] shadow-sm border border-slate-100 overflow-hidden min-h-[600px]">
-                            <div class="p-8 border-b bg-slate-50/50 flex items-center gap-6">
-                                <i class="fas fa-search text-slate-300 text-xl"></i>
-                                <input type="text" placeholder="Start typing a name to search..." oninput="state.searchQuery=this.value.toLowerCase(); render();" 
-                                    class="w-full bg-transparent font-bold text-lg outline-none text-slate-800 placeholder:text-slate-300">
-                            </div>
-                            <div class="divide-y divide-slate-50">
-                                ${filtered.map((p, idx) => `
-                                    <div class="p-6 flex justify-between items-center hover:bg-indigo-50/30 group transition-all">
-                                        <div class="flex items-center gap-5">
-                                            <div class="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 group-hover:bg-[var(--primary-color)] group-hover:text-white flex items-center justify-center font-black transition-all">
-                                                ${idx+1}
-                                            </div>
-                                            <div>
-                                                <div class="font-black text-slate-800 text-lg">${p.name}</div>
-                                                <div class="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em]">ID: ${p.uid}</div>
-                                            </div>
-                                        </div>
-                                        <div class="flex items-center gap-4">
-                                            <div class="text-3xl font-black text-[var(--primary-color)] tabular-nums mr-2">${p.totalPoints || 0}</div>
-                                            <div class="flex gap-1 opacity-0 group-hover:opacity-100 transition-all">
-                                                <button title="Record Points" data-action="record-points" data-id="${p.id}" class="w-9 h-9 rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-500 hover:text-white transition-all flex items-center justify-center"><i class="fas fa-plus text-xs"></i></button>
-                                                <button title="Print Summary" data-action="print-stub" data-id="${p.id}" class="w-9 h-9 rounded-lg bg-slate-100 text-slate-500 hover:bg-slate-900 hover:text-white transition-all flex items-center justify-center"><i class="fas fa-print text-xs"></i></button>
-                                                <button title="Edit User" data-action="edit-member" data-id="${p.id}" class="w-9 h-9 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-600 hover:text-white transition-all flex items-center justify-center"><i class="fas fa-edit text-xs"></i></button>
-                                                <button title="Delete" data-action="delete-member" data-id="${p.id}" class="w-9 h-9 rounded-lg bg-rose-50 text-rose-500 hover:bg-rose-500 hover:text-white transition-all flex items-center justify-center"><i class="fas fa-trash text-xs"></i></button>
-                                            </div>
-                                        </div>
-                                    </div>
-                                `).join('') || '<div class="p-40 text-center flex flex-col items-center"><i class="fas fa-users-slash text-slate-100 text-6xl mb-4"></i><div class="text-slate-300 font-black tracking-widest text-xs uppercase">No matches found</div></div>'}
-                            </div>
-                        </div>
-                    </main>
-                </div>
-            `;
-        };
-
-        const renderSettings = () => `
-            <div class="min-h-screen bg-slate-100 p-8 flex justify-center items-start animate-fade-in">
-                <div class="max-w-4xl w-full grid grid-cols-1 md:grid-cols-2 gap-8">
-                    <div class="bg-white rounded-[3rem] shadow-2xl p-10 h-fit relative overflow-hidden">
-                        <div class="flex justify-between items-start mb-8">
-                            <div><h2 class="text-2xl font-black text-slate-900 tracking-tight">Identity</h2><p class="text-xs font-black text-slate-400 uppercase tracking-widest">Global Branding</p></div>
-                            <button data-action="set-view" data-id="admin" class="w-10 h-10 bg-slate-50 text-slate-300 hover:text-slate-600 rounded-full flex items-center justify-center transition-all"><i class="fas fa-times"></i></button>
-                        </div>
-                        <form onsubmit="handleBranding(event)" class="space-y-4">
-                            ${inputField('programName', 'Program Name', 'text', state.settings.programName)}
-                            ${inputField('exitPin', 'Kiosk Exit PIN', 'text', state.settings.exitPin || "1234")}
-                            <div class="mt-6">
-                                <label class="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 block ml-1">Primary UI Color</label>
-                                <div class="flex gap-4 items-center">
-                                    <div class="w-16 h-16 rounded-2xl shadow-inner border-4 border-white" style="background: ${state.settings.primaryColor}"></div>
-                                    <input type="color" name="primaryColor" value="${state.settings.primaryColor}" class="flex-1 h-16 p-1 rounded-2xl bg-slate-50 cursor-pointer">
-                                </div>
-                            </div>
-                            <button type="submit" class="w-full bg-slate-900 text-white font-black py-5 rounded-2xl transition-all hover:shadow-xl active:scale-95 mt-8">UPDATE SETTINGS</button>
-                        </form>
-                    </div>
-                    <div class="bg-white rounded-[3rem] shadow-2xl p-10 h-fit">
-                        <div class="flex justify-between items-center mb-8">
-                            <div><h3 class="text-2xl font-black text-slate-900 tracking-tight">Mivtzahs</h3><p class="text-xs font-black text-slate-400 uppercase tracking-widest">Activities & Values</p></div>
-                            <button data-action="add-task" class="bg-[var(--primary-color)] text-white px-5 py-3 rounded-2xl text-[10px] font-black shadow-lg hover:brightness-110 active:scale-95 transition-all">ADD NEW</button>
-                        </div>
-                        <div class="space-y-4">
-                            ${state.settings.mivtzahs.map(m => `
-                                <div class="flex items-center justify-between p-5 bg-slate-50 rounded-[2rem] border-2 border-transparent hover:border-[var(--primary-color)]/20 group transition-all">
-                                    <div><div class="font-black text-slate-800">${m.label}</div><div class="text-[10px] font-black text-[var(--primary-color)] uppercase tracking-tighter">${m.points} Points</div></div>
-                                    <div class="flex gap-2">
-                                        <button data-action="edit-task" data-id="${m.id}" class="w-10 h-10 rounded-full flex items-center justify-center text-slate-300 hover:bg-white hover:text-indigo-600 shadow-sm transition-all"><i class="fas fa-edit"></i></button>
-                                        <button data-action="delete-task" data-id="${m.id}" class="w-10 h-10 rounded-full flex items-center justify-center text-slate-300 hover:bg-white hover:text-rose-500 shadow-sm transition-all"><i class="fas fa-trash"></i></button>
-                                    </div>
-                                </div>
-                            `).join('')}
-                        </div>
-                    </div>
-                </div>
-            </div>
-        `;
-
-        const renderKiosk = () => `
-            <div class="min-h-screen bg-[var(--primary-color)] p-8 flex flex-col items-center animate-fade-in transition-all">
-                <div class="w-full max-w-6xl flex justify-between items-center mb-10 text-white">
-                    <div class="flex items-center gap-4">
-                        <div class="w-12 h-12 bg-white/20 rounded-2xl flex items-center justify-center"><i class="fas fa-terminal"></i></div>
-                        <h1 class="text-4xl font-black italic uppercase tracking-tighter">${state.settings.programName}</h1>
-                    </div>
-                    <button data-action="set-view" data-id="admin" class="bg-white text-[var(--primary-color)] px-10 py-5 rounded-3xl font-black text-sm uppercase tracking-widest hover:scale-105 active:scale-95 shadow-2xl transition-all">Exit Kiosk</button>
-                </div>
-                <div class="grid grid-cols-1 lg:grid-cols-5 gap-10 w-full max-w-7xl flex-1">
-                    <div class="lg:col-span-3 bg-white rounded-[4.5rem] shadow-2xl p-16 flex flex-col border border-white/20">
-                        <h2 class="text-5xl font-black text-slate-900 text-center mb-4 italic tracking-tight">Record Progress</h2>
-                        <p class="text-slate-400 font-bold text-center mb-16 uppercase tracking-[0.3em] text-xs">Self-Check-In Terminal</p>
-                        <form onsubmit="handleSubmitPoints(event)" class="space-y-12 flex-1">
-                            <div class="relative group">
-                                <input type="text" name="duchId" required placeholder="ID" 
-                                    class="w-full p-12 bg-slate-50 rounded-[3rem] text-7xl font-black text-center outline-none border-4 border-slate-50 focus:border-[var(--primary-color)] focus:bg-white uppercase placeholder:text-slate-100 transition-all">
-                                <div class="absolute -top-4 left-1/2 -translate-x-1/2 bg-white px-6 py-1 rounded-full text-slate-300 font-black text-xs uppercase tracking-widest border shadow-sm">Enter Access Code</div>
-                            </div>
-                            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                                ${state.settings.mivtzahs.map(m => `
-                                    <label class="flex items-center gap-8 p-8 border-4 border-slate-50 rounded-[3rem] cursor-pointer hover:bg-slate-50 hover:border-slate-200 transition-all group active:scale-95 relative overflow-hidden">
-                                        <input type="checkbox" name="${m.id}" class="w-12 h-12 rounded-2xl accent-[var(--primary-color)] transition-all">
-                                        <div class="flex flex-col">
-                                            <span class="font-black text-slate-800 text-3xl tracking-tight">${m.label}</span>
-                                            <span class="text-sm font-black text-[var(--primary-color)] uppercase tracking-widest">Value: +${m.points}</span>
-                                        </div>
-                                    </label>
-                                `).join('')}
-                            </div>
-                            <button type="submit" class="w-full bg-[var(--primary-color)] text-white font-black py-12 rounded-[4rem] text-5xl shadow-[0_35px_60px_-15px_rgba(0,0,0,0.3)] hover:brightness-110 active:scale-95 transition-all mt-10">CONFIRM SELECTION</button>
-                        </form>
-                    </div>
-                    <div class="lg:col-span-2 bg-black/10 backdrop-blur-3xl rounded-[4.5rem] p-12 text-white border border-white/10 flex flex-col">
-                        <h3 class="text-3xl font-black italic uppercase tracking-tighter mb-10 underline underline-offset-8 decoration-yellow-400 decoration-8">Live Leaderboard</h3>
-                        <div class="space-y-4 flex-1">
-                            ${state.participants.slice(0, 10).map((p, i) => `
-                                <div class="flex justify-between items-center bg-white/5 p-8 rounded-[2.5rem] animate-slide-in hover:bg-white/10 transition-all border border-white/5" style="animation-delay: ${i*70}ms">
-                                    <div class="flex items-center gap-6">
-                                        <div class="w-16 h-16 ${i===0 ? 'bg-yellow-400 text-slate-900 scale-110' : i===1 ? 'bg-slate-300 text-slate-800' : i===2 ? 'bg-orange-400 text-white' : 'bg-white/10 text-white'} rounded-[1.5rem] flex items-center justify-center font-black text-2xl shadow-2xl">${i+1}</div>
-                                        <div class="font-black text-3xl uppercase tracking-tighter truncate w-40">${p.name}</div>
-                                    </div>
-                                    <div class="text-5xl font-black ${i===0 ? 'text-yellow-400' : 'text-white'} tabular-nums">${p.totalPoints || 0}</div>
-                                </div>
-                            `).join('') || '<div class="h-full flex flex-col items-center justify-center opacity-20"><i class="fas fa-trophy text-9xl mb-8"></i><span class="font-black text-2xl tracking-[0.5em]">STANDING BY</span></div>'}
-                        </div>
-                        <div class="mt-10 p-6 bg-white/5 rounded-[2rem] text-center border border-white/5 text-[10px] font-black tracking-[0.4em] uppercase text-white/40">
-                            Updates in Real-Time
-                        </div>
-                    </div>
-                </div>
-            </div>
-        `;
-
-        // --- INIT ---
-        window.onload = async () => {
-            if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-                await signInWithCustomToken(auth, __initial_auth_token).catch(() => {});
-            }
-            onAuthStateChanged(auth, (u) => {
-                state.user = u;
-                if (u && !u.isAnonymous) {
-                    state.view = 'admin';
-                    syncParticipants();
-                } else {
-                    state.view = 'login';
-                }
-                syncSettings();
-            });
-        };
     </script>
-    <style>
-        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@800&display=swap');
-        :root { --primary-color: #4f46e5; }
-        body { font-family: 'Plus Jakarta Sans', sans-serif; -webkit-tap-highlight-color: transparent; scroll-behavior: smooth; }
-        
-        /* Input Magic */
-        .floating-input:focus ~ .floating-label,
-        .floating-input:not(:placeholder-shown) ~ .floating-label {
-            transform: translateY(-28px) scale(0.9);
-            color: var(--primary-color);
-            background: white;
-            padding: 0 8px;
-            left: 12px;
-        }
-
-        .animate-fade-in { animation: fadeIn 0.4s ease-out; }
-        .animate-slide-up { animation: slideUp 0.6s cubic-bezier(0.16, 1, 0.3, 1); }
-        .animate-slide-in { animation: slideIn 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards; opacity: 0; }
-        .animate-float { animation: float 3s ease-in-out infinite; }
-
-        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
-        @keyframes slideUp { from { opacity: 0; transform: translateY(60px) scale(0.9); } to { opacity: 1; transform: translateY(0) scale(1); } }
-        @keyframes slideIn { from { opacity: 0; transform: translateX(30px); } to { opacity: 1; transform: translateX(0); } }
-        @keyframes float { 0%, 100% { transform: translateY(0) rotate(-6deg); } 50% { transform: translateY(-10px) rotate(-2deg); } }
-
-        /* Hide Number Input Arrows */
-        input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
-        
-        /* High Contrast Scrolling */
-        ::-webkit-scrollbar { width: 8px; }
-        ::-webkit-scrollbar-track { background: transparent; }
-        ::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.1); border-radius: 10px; }
-        ::-webkit-scrollbar-thumb:hover { background: rgba(0,0,0,0.2); }
-    </style>
-</head>
-<body class="bg-slate-100 overflow-x-hidden">
-    <div id="app-root"></div>
-    <div id="notification-container" class="fixed bottom-10 left-1/2 -translate-x-1/2 z-[200] w-full max-w-sm"></div>
-    <div id="loading-overlay" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-[300]">
-        <div class="flex flex-col items-center gap-6">
-            <div class="w-20 h-20 border-8 border-white/20 border-t-white rounded-full animate-spin shadow-2xl"></div>
-            <div class="text-white font-black tracking-[0.5em] text-xs animate-pulse">SYNCHRONIZING</div>
-        </div>
-    </div>
 </body>
 </html>
